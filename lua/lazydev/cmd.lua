@@ -9,12 +9,12 @@ M.commands = {
     local buf = vim.api.nvim_get_current_buf()
     local ws = Workspace.find({ buf = buf })
     if not ws then
-      return Util.warn("No **LuaLS** workspace found.\nUse `:LazyDev lsp` to see settings of attached LSP clients.")
+      return Util.warn("No Lua workspace found.\nUse `:LazyDev lsp` to see settings of attached LSP clients.")
     end
     ws:debug({ details = true })
   end,
   lsp = function()
-    local clients = Util.get_clients({ bufnr = 0 })
+    local clients = vim.lsp.get_clients({ bufnr = 0 })
     local lines = {} ---@type string[]
     for _, client in ipairs(clients) do
       lines[#lines + 1] = "## " .. client.name

@@ -1,4 +1,5 @@
 local Config = require("lazydev.config")
+local Lsp = require("lazydev.lsp")
 local Pkg = require("lazydev.pkg")
 local Util = require("lazydev.util")
 
@@ -58,13 +59,11 @@ end
 ---@param opts {buf?:number, path?:string}
 function M.find(opts)
   if opts.buf then
-    local Lsp = require("lazydev.lsp")
-    local clients = Util.get_clients({ bufnr = opts.buf })
-    clients = vim.tbl_filter(function(client)
-      return client and Lsp.supports(client)
-    end, clients)
-    local client = clients[1]
-    return client and M.get(client.id, M.get_root(client, opts.buf))
+    for _, client in ipairs(vim.lsp.get_clients({ bufnr = opts.buf })) do
+      if Lsp.supports(client) then
+        return M.get(client, M.get_root(client, opts.buf))
+      end
+    end
   elseif opts.path then
     for _, ws in pairs(M.workspaces) do
       if not M.is_special(ws.root) and ws:has(opts.path) then
@@ -103,15 +102,26 @@ function M:has(path, opts)
 end
 
 ---@param client vim.lsp.Client
----@param buf number
-function M.get_root(client, buf)
-  local uri = vim.uri_from_bufnr(buf)
-  for _, ws in ipairs(client.workspace_folders or {}) do
-    if (uri .. "/"):sub(1, #ws.uri + 1) == ws.uri .. "/" then
+---@param source integer|string Buffer number or configuration scope URI
+function M.get_root(client, source)
+  local folders = client.workspace_folders
+  if not folders or #folders == 0 then
+    return M.SINGLE
+  end
+  if #folders == 1 then
+    return folders[1].name
+  end
+  local uri = type(source) == "string" and source or vim.lsp.util.make_text_document_params(source).uri
+  local match
+  for _, ws in ipairs(folders) do
+    if uri == ws.uri then
       return ws.name
     end
+    if (not match or #ws.uri > #match.uri) and vim.startswith(uri, ws.uri .. "/") then
+      match = ws
+    end
   end
-  return client.root_dir or "single"
+  return match and match.name or client.root_dir or folders[1].name
 end
 
 ---@param path string|string[]
@@ -163,6 +173,24 @@ function M:enabled()
   return self.root == M.GLOBAL or Config.is_enabled(self.root)
 end
 
+local function library_path(entry)
+  return type(entry) == "table" and entry.path or entry
+end
+
+local function merge_paths(...)
+  local paths, seen = {}, {}
+  for _, entries in ipairs({ ... }) do
+    for _, entry in ipairs(entries) do
+      local path = library_path(entry)
+      if not seen[path] then
+        seen[path] = true
+        paths[#paths + 1] = entry
+      end
+    end
+  end
+  return paths
+end
+
 function M:update()
   local client = self:client()
   if not client then
@@ -171,34 +199,25 @@ function M:update()
   if not self:enabled() then
     return
   end
-  local settings = vim.deepcopy(client.settings or {})
-
-  local libs = {} ---@type string[]
-  vim.list_extend(libs, M.global().library)
-  vim.list_extend(libs, self.library)
-
-  ---@type string[]
-  local library = vim.tbl_get(settings, "Lua", "workspace", "library") or {}
-  for _, path in ipairs(libs) do
-    if not vim.tbl_contains(library, path) then
-      table.insert(library, path)
-    end
+  local section = Lsp.sections[client.name]
+  -- EmmyLuaLS uses Lua as a fallback only when there is no emmylua section.
+  local base = client.settings[section] or client.settings.Lua or {}
+  local configured = vim.tbl_get(base, "workspace", "library") or {}
+  local workspace = { library = merge_paths(configured, M.global().library, self.library) }
+  local runtime = { version = "LuaJIT" }
+  local paths = Config.lua_root and { "?.lua", "?/init.lua" } or { "lua/?.lua", "lua/?/init.lua" }
+  if section == "emmylua" then
+    local patterns = vim.tbl_get(base, "runtime", "requirePattern")
+    runtime.requirePattern = patterns and merge_paths(patterns, paths) or paths
+  else
+    runtime.path = paths
+    runtime.pathStrict = true
+    workspace.checkThirdParty = false
+    workspace.ignoreDir = Config.lua_root and { "/lua" } or nil
   end
-
-  settings = vim.tbl_deep_extend("force", settings, {
-    Lua = {
-      runtime = {
-        version = "LuaJIT",
-        path = Config.lua_root and { "?.lua", "?/init.lua" } or { "lua/?.lua", "lua/?/init.lua" },
-        pathStrict = true,
-      },
-      workspace = {
-        checkThirdParty = false,
-        library = library,
-        ignoreDir = Config.lua_root and { "/lua" } or nil,
-      },
-    },
-  })
+  local settings = {
+    [section] = vim.tbl_deep_extend("force", base, { runtime = runtime, workspace = workspace }),
+  }
 
   if not vim.deep_equal(settings, self.settings) then
     self.settings = settings
@@ -211,17 +230,18 @@ end
 
 ---@param opts? {details: boolean}
 function M:debug(opts)
-  local rc = not M.is_special(self.root) and vim.fs.find(".luarc.json", { upward = true, path = self.root })[1]
+  local section = self.settings.emmylua and "emmylua" or "Lua"
+  local configs = section == "emmylua" and { ".emmyrc.json", ".emmyrc.lua", ".luarc.json" } or { ".luarc.json" }
+  local rc = not M.is_special(self.root) and vim.fs.find(configs, { upward = true, path = self.root })[1]
   if rc then
-    Util.warn("Found `.luarc.json` in workspace. This may break **lazydev.nvim**\n- `" .. rc .. "`")
+    Util.warn("Workspace settings may override **lazydev.nvim**\n- `" .. rc .. "`")
   end
   opts = opts or {}
   local root = M.is_special(self.root) and "[" .. self.root .. "]" or vim.fn.fnamemodify(self.root, ":~")
   local lines = { "## " .. root }
-  ---@type string[]
-  local library = vim.tbl_get(self.settings, "Lua", "workspace", "library") or {}
-  for _, lib in ipairs(library) do
-    lib = vim.fn.fnamemodify(lib, ":~")
+  local library = vim.tbl_get(self.settings, section, "workspace", "library") or {}
+  for _, entry in ipairs(library) do
+    local lib = vim.fn.fnamemodify(library_path(entry), ":~")
     local plugin = Pkg.get_plugin_name(lib .. "/")
     table.insert(lines, "- " .. (plugin and "**" .. plugin .. "** " or "") .. ("`" .. lib .. "`"))
   end

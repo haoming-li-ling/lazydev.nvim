@@ -1,7 +1,6 @@
 local Config = require("lazydev.config")
 local Lsp = require("lazydev.lsp")
 local Pkg = require("lazydev.pkg")
-local Util = require("lazydev.util")
 local Workspace = require("lazydev.workspace")
 
 local M = {}
@@ -53,13 +52,10 @@ function M.setup()
   M.update()
 end
 
---- Gets all LuaLS clients that are enabled
+--- Gets all supported Lua language servers
 ---@return vim.lsp.Client[]
 function M.get_clients()
-  local ret = Util.get_clients()
-  return vim.tbl_filter(function(client)
-    return Lsp.supports(client)
-  end, ret)
+  return vim.tbl_filter(Lsp.supports, vim.lsp.get_clients())
 end
 
 --- Attach to the buffer
@@ -175,7 +171,7 @@ function M.on_file(buf)
   end
 end
 
---- Update LuaLS settings with the current library
+--- Update language server settings with the current library
 function M.update()
   if package.loaded["neodev"] then
     vim.notify_once(

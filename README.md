@@ -1,8 +1,7 @@
 # 💻 `lazydev.nvim`
 
-**lazydev.nvim** is a plugin that properly configures [LuaLS](https://luals.github.io/)
-for editing your **Neovim** config by lazily updating your
-workspace libraries.
+**lazydev.nvim** lazily updates workspace libraries for [LuaLS](https://luals.github.io/)
+or [EmmyLuaLS](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) when editing your **Neovim** config.
 
 ## ✨ Features
 
@@ -160,7 +159,9 @@ local defaults = {
 
 ## 🚀 Usage
 
-Just install the plugin and start editing your Lua files.
+Enable either `lua_ls` or `emmylua_ls` in Neovim. Lazydev extends `Lua.workspace.library`
+for LuaLS or `emmylua.workspace.library` for EmmyLuaLS. You don't need to add your
+whole plugin directory to either server's settings.
 
 If you don't use [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig),
 then you can use `require('lazydev').find_workspace(buf?)` to check if the buffer
